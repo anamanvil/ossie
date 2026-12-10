@@ -32,6 +32,7 @@ from pydantic import (
     SerializationInfo,
     SerializerFunctionWrapHandler,
     StrictBool,
+    StrictInt,
     TypeAdapter,
     model_serializer,
     model_validator,
@@ -208,6 +209,8 @@ class OssieDataType(str, Enum):  # noqa: UP042
     TIME = "Time"
     DATE_TIME = "DateTime"
     DATE_TIME_TZ = "DateTimeTz"
+    GEOMETRY = "Geometry"
+    GEOGRAPHY = "Geography"
     OPAQUE = "Opaque"
 
 
@@ -357,6 +360,49 @@ class OssieExpression(BaseModel):
         return self
 
 
+class OssieSpatialType(str, Enum):  # noqa: UP042
+    """What a spatial field represents: a geometry, or a cell of a spatial index."""
+
+    POINT = "Point"
+    LINE = "Line"
+    POLYGON = "Polygon"
+    SPATIAL_INDEX = "SpatialIndex"
+
+
+class OssieSpatialIndex(BaseModel):
+    """The discrete global grid that the cells of a `SpatialIndex` field belong to."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    # Free-form; well-known names are listed in `extensions/spatial_indexes.md`.
+    system: str = Field(..., min_length=1)
+    resolution: StrictInt | None = Field(default=None, ge=0)
+
+
+class OssieSpatial(BaseModel):
+    """Spatial-role metadata on a field: a geometry, or a cell of a spatial index."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: OssieSpatialType
+    srid: StrictInt | None = Field(default=None, ge=1)
+    crs: str | None = Field(default=None, min_length=1)
+    index: OssieSpatialIndex | None = None
+
+    @model_validator(mode="after")
+    def _matches_its_type(self) -> Self:
+        if self.srid is not None and self.crs is not None:
+            raise ValueError("spatial declares srid or crs, not both")
+        if self.type is OssieSpatialType.SPATIAL_INDEX:
+            if self.index is None:
+                raise ValueError("spatial.index is required when type is SpatialIndex")
+            if self.srid is not None or self.crs is not None:
+                raise ValueError("spatial.srid and spatial.crs cannot be combined with type SpatialIndex")
+        elif self.index is not None:
+            raise ValueError("spatial.index is only allowed when type is SpatialIndex")
+        return self
+
+
 class OssieDimension(BaseModel):
     """Dimension metadata on a field."""
 
@@ -367,6 +413,7 @@ class OssieDimension(BaseModel):
     # real boolean, so input the schema forbids is silently rewritten into output it
     # allows, and the mistake is never reported.
     is_time: StrictBool | None = None
+    spatial: OssieSpatial | None = None
 
 
 class OssieFieldExtendedMetadata(BaseModel):

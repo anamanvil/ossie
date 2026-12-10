@@ -1,0 +1,92 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""The spatial role on a field, as the SDK accepts and rejects it."""
+
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from ossie import (
+    OssieDataType,
+    OssieDimension,
+    OssieSpatial,
+    OssieSpatialType,
+)
+
+_SCHEMA = json.loads((Path(__file__).parents[2] / "core-spec" / "ossie-schema.json").read_text(encoding="utf-8"))
+
+# The same cases are pinned for the schema in validation/tests/test_spatial.py and for
+# the SDK in python/tests/test_spatial.py, so the two cannot drift apart.
+VALID = [
+    {"type": "Point"},
+    {"type": "Line", "srid": 3857},
+    {"type": "Polygon", "srid": 4326},
+    {"type": "Point", "crs": "OGC:CRS84"},
+    {"type": "SpatialIndex", "index": {"system": "H3"}},
+    {"type": "SpatialIndex", "index": {"system": "QUADBIN", "resolution": 0}},
+    {"type": "SpatialIndex", "index": {"system": "MY_GRID", "resolution": 12}},
+]
+
+INVALID = [
+    {},
+    {"srid": 4326},
+    {"index": {"system": "H3"}},
+    {"type": "Hexagon"},
+    {"type": "polygon"},
+    {"type": "Raster"},
+    {"type": "Point", "srid": 0},
+    {"type": "Point", "srid": "4326"},
+    {"type": "Point", "crs": ""},
+    {"type": "Point", "srid": 4326, "crs": "EPSG:4326"},
+    {"type": "Point", "index": {"system": "H3"}},
+    {"type": "Point", "multi": True},
+    {"type": "SpatialIndex"},
+    {"type": "SpatialIndex", "index": {}},
+    {"type": "SpatialIndex", "index": {"system": ""}},
+    {"type": "SpatialIndex", "index": {"resolution": 8}},
+    {"type": "SpatialIndex", "index": {"system": "H3", "resolution": -1}},
+    {"type": "SpatialIndex", "index": {"system": "H3", "resolution": "8"}},
+    {"type": "SpatialIndex", "index": {"system": "H3", "resolution": 8.5}},
+    {"type": "SpatialIndex", "index": {"system": "H3", "parent": 7}},
+    {"type": "SpatialIndex", "index": {"system": "H3"}, "srid": 4326},
+    {"type": "SpatialIndex", "index": {"system": "H3"}, "crs": "OGC:CRS84"},
+]
+
+
+@pytest.mark.parametrize("spatial", VALID)
+def test_model_accepts_and_round_trips(spatial: dict) -> None:
+    dimension = OssieDimension.model_validate({"spatial": spatial})
+
+    assert dimension.model_dump(mode="json", exclude_none=True) == {"spatial": spatial}
+
+
+@pytest.mark.parametrize("spatial", INVALID)
+def test_model_rejects(spatial: dict) -> None:
+    with pytest.raises(ValidationError):
+        OssieSpatial.model_validate(spatial)
+
+
+def test_spatial_type_matches_core_schema() -> None:
+    assert [member.value for member in OssieSpatialType] == _SCHEMA["$defs"]["Spatial"]["properties"]["type"]["enum"]
+
+
+def test_spatial_data_types_exist() -> None:
+    assert OssieDataType.GEOMETRY.value == "Geometry"
+    assert OssieDataType.GEOGRAPHY.value == "Geography"
