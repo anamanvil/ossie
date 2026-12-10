@@ -15,8 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Spatial fields: a native geometry, a geometry held as text, a spatial
-# index, and a latitude/longitude pair.
+# Spatial fields: a geography of polygons with an SRID, a geometry of points
+# with a named CRS, and an H3 cell.
 version: "0.3.0.dev0"
 name: store_catchments
 description: Stores, the counties they sit in, and population on an H3 grid

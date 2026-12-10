@@ -26,15 +26,17 @@ from jsonschema import Draft202012Validator
 _SCHEMA = json.loads((Path(__file__).parents[2] / "core-spec" / "ossie-schema.json").read_text(encoding="utf-8"))
 
 # The same cases are pinned for the schema in validation/tests/test_spatial.py and for
-# the SDK in python/tests/test_spatial.py, so the two cannot drift apart.
+# the SDK in python/tests/test_spatial.py, so keep the two lists the same.
 VALID = [
     {"type": "Point"},
     {"type": "Line", "srid": 3857},
     {"type": "Polygon", "srid": 4326},
     {"type": "Point", "crs": "OGC:CRS84"},
+    {"type": "Polygon", "srid": 4326.0},
     {"type": "SpatialIndex", "index": {"system": "H3"}},
     {"type": "SpatialIndex", "index": {"system": "QUADBIN", "resolution": 0}},
     {"type": "SpatialIndex", "index": {"system": "MY_GRID", "resolution": 12}},
+    {"type": "SpatialIndex", "index": {"system": "H3", "resolution": 8.0}},
 ]
 
 INVALID = [
@@ -45,6 +47,8 @@ INVALID = [
     {"type": "polygon"},
     {"type": "Raster"},
     {"type": "Point", "srid": 0},
+    {"type": "Point", "srid": 4326.5},
+    {"type": "Point", "srid": True},
     {"type": "Point", "srid": "4326"},
     {"type": "Point", "crs": ""},
     {"type": "Point", "srid": 4326, "crs": "EPSG:4326"},

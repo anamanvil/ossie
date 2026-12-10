@@ -27,6 +27,7 @@ import yaml
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     SerializationInfo,
@@ -360,6 +361,18 @@ class OssieExpression(BaseModel):
         return self
 
 
+def _whole_float_to_int(value: Any) -> Any:
+    """Read a float with no fractional part as an integer, as JSON Schema `integer` does."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+# JSON Schema `integer` accepts 8 and 8.0 and rejects "8", true and 8.5. StrictInt alone
+# rejects 8.0, so a document the schema accepts would fail to load.
+_SchemaInteger = Annotated[StrictInt, BeforeValidator(_whole_float_to_int)]
+
+
 class OssieSpatialType(str, Enum):  # noqa: UP042
     """What a spatial field represents: a geometry, or a cell of a spatial index."""
 
@@ -376,7 +389,7 @@ class OssieSpatialIndex(BaseModel):
 
     # Free-form; well-known names are listed in `extensions/spatial_indexes.md`.
     system: str = Field(..., min_length=1)
-    resolution: StrictInt | None = Field(default=None, ge=0)
+    resolution: _SchemaInteger | None = Field(default=None, ge=0)
 
 
 class OssieSpatial(BaseModel):
@@ -385,7 +398,7 @@ class OssieSpatial(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     type: OssieSpatialType
-    srid: StrictInt | None = Field(default=None, ge=1)
+    srid: _SchemaInteger | None = Field(default=None, ge=1)
     crs: str | None = Field(default=None, min_length=1)
     index: OssieSpatialIndex | None = None
 

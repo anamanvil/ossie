@@ -277,12 +277,15 @@
         "type"
       ],
       "not": { "required": ["srid", "crs"] },
-      "if": { "properties": { "type": { "const": "SpatialIndex" } } },
+      "if": { "required": ["type"], "properties": { "type": { "const": "SpatialIndex" } } },
       "then": {
         "required": ["index"],
         "not": { "anyOf": [ { "required": ["srid"] }, { "required": ["crs"] } ] }
       },
-      "else": { "not": { "required": ["index"] } },
+      "else": {
+        "if": { "required": ["type"], "properties": { "type": { "enum": ["Point", "Line", "Polygon"] } } },
+        "then": { "not": { "required": ["index"] } }
+      },
       "additionalProperties": false
     },
     "Field": {

@@ -458,7 +458,9 @@ A field is spatial when its `dimension` carries a `spatial` object. Like `is_tim
 
 - `Point`, `Line`, and `Polygon` MAY declare `srid` or `crs`, and MUST NOT declare both. They MUST NOT declare `index`. When neither is declared, the model does not state the coordinate reference system.
 - `SpatialIndex` MUST declare `index` and MUST NOT declare `srid` or `crs`.
-- `srid` and `crs` name a coordinate reference system; they do not carry its definition.
+- `srid` and `crs` name a coordinate reference system; they do not carry its definition. A system that has an EPSG code SHOULD be written with `srid`. Consumers SHOULD read `crs: "EPSG:<code>"` as `srid: <code>`.
+- `datatype` and `spatial.type` are declared separately, and a document is not rejected when they disagree. Producers SHOULD pair `Point`, `Line`, and `Polygon` with `Geometry` or `Geography`, and `SpatialIndex` with `String` or `Integer`. A field with `datatype: Geometry` or `Geography` and no `spatial` object states neither its shape nor its coordinate reference system.
+- `spatial` belongs to fields. A metric MAY have `datatype: Geometry` or `Geography`, and has no place to declare a coordinate reference system.
 - `index.system` is not a closed list, and consumers MUST tolerate values they do not know. For a non-normative catalog of well-known names, see [extensions/spatial_indexes.md](../extensions/spatial_indexes.md).
 - Omit `index.resolution` when the field holds cells of more than one resolution.
 - `spatial` describes the data. It defines no spatial functions: `OSSIE_SQL_2026` has none, and an expression that needs one is written under `nonportable_dialects`.
