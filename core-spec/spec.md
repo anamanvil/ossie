@@ -70,7 +70,8 @@ For a non-normative catalog of dialects, see
 
 `DataType` declares the logical value type of a field or metric independently
 of its role and physical representation. The shared names align with the
-ontology specification's built-in value types; `Time`, `DateTimeTz`, and
+ontology specification's built-in value types; `Time`, `DateTimeTz`,
+`Geometry`, `Geography`, and
 `Opaque` are additional core data types.
 
 | DataType | Description |
@@ -84,6 +85,8 @@ ontology specification's built-in value types; `Time`, `DateTimeTz`, and
 | `Time` | Time-of-day with no date or timezone. |
 | `DateTime` | Local/civil date and time with no timezone or offset. |
 | `DateTimeTz` | Date and time with sufficient offset or timezone context to identify an instant. Preservation of a named timezone identifier is not guaranteed. |
+| `Geometry` | Spatial value in a planar coordinate system; edges between vertices are straight lines. The shape and the coordinate reference system are declared in `dimension.spatial`. See [Spatial fields](#spatial-fields). |
+| `Geography` | Spatial value on the ellipsoid; edges between vertices follow the surface of the Earth. See [Spatial fields](#spatial-fields). |
 | `Opaque` | Known type outside the portable vocabulary. Omit `datatype` when the type is unknown or unspecified. A vendor may record its own type name under `nonportable_extensions`; that record is not part of the portable type. |
 
 ## Semantic Model
@@ -169,7 +172,7 @@ Logical datasets represent business entities or concepts (fact and dimension tab
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `name` | string | Yes | Unique identifier for the dataset |
-| `source` | string | Yes | Reference to underlying physical table/view (e.g., `database.schema.table`) or query |
+| `source` | string/object | Yes | A reference to a table or view, or a query. See [Source](#source). |
 | `primary_key` | array | No | Dataset fields that uniquely identify rows, each named once |
 | `unique_keys` | array of arrays | No | Array of unique key definitions, each a list of dataset fields naming each field once |
 | `description` | string | No | Human-readable description |
@@ -177,6 +180,24 @@ Logical datasets represent business entities or concepts (fact and dimension tab
 | `fields` | array | No | Row-level attributes for grouping, filtering, and metric expressions |
 | `metrics` | array | No | Dataset-scoped metrics that semantically belong to this dataset; expressions reference its declared fields by single-part name and its source columns as `source.column`, and resolve entirely within it. When the `source` is a measure relation, they may evaluate its measures with `AGG(source.measure)`. See [Metric Scoping](#metric-scoping). |
 | `nonportable_extensions` | array | No | Vendor-specific attributes |
+
+### Source
+
+`source` is a string or an object with a `kind`.
+
+```yaml
+# A string: a table reference or a query
+source: sales.public.orders
+
+# A table, named by its parts
+source:
+  kind: table
+  identifier: [sales, public, orders]
+```
+
+- A string `source` can name a table or view, or contain a query. Its interpretation is consumer-specific.
+- `kind: table` names one table or view. `identifier` is an ordered list of non-empty strings. Each part is one name as stored, and a `.` within a part is literal. The last part names the table or view. The preceding positions imply no particular catalog or schema level.
+- A consumer MUST reject a source whose `kind` it does not support.
 
 ### Primary Key Examples
 
@@ -348,6 +369,7 @@ expression:
 | Field | Type | Description |
 |-------|------|-------------|
 | `is_time` | boolean | Temporal-role marker. When `true`, consumers that distinguish time dimensions (e.g. for time-series analysis or temporal filtering) should treat this field as a time dimension. This is a *role* flag, independent of the field's data type. See [DataType and `is_time`: type vs. role](#datatype-and-is_time-type-vs-role). |
+| `spatial` | object | Spatial-role metadata. Its presence marks the field as a spatial dimension: a geometry or a cell of a spatial index. This is a *role*, independent of the field's data type. See [Spatial fields](#spatial-fields). |
 
 ### Examples
 
@@ -431,6 +453,63 @@ Common combinations:
 
 - For *data-type* questions (casting, serialization, downstream type inference): prefer `datatype` when present. If only `is_time: true` is set, do not infer a specific scalar type from it.
 - For *role* questions (classifying time dimensions in a query UI, generating time-series output sections, choosing time-aware aggregations): treat the field as a time dimension when `is_time` resolves to `true`, whether explicitly set or defaulted from a temporal `datatype`.
+
+### Spatial fields
+
+A field is spatial when its `dimension` carries a `spatial` object. Like `is_time`, `spatial` is a *role* and is independent of `datatype`: `datatype` is the type of the value, and `spatial.type` says what it represents.
+
+| The column holds | `datatype` | `spatial.type` |
+|------------------|------------|----------------|
+| A native geography column of polygons | `Geography` | `polygon` |
+| A native geometry column of points | `Geometry` | `point` |
+| H3 cell identifiers held as text | `String` | `spatial_index` |
+| Quadbin cell identifiers held as numbers | `Integer` | `spatial_index` |
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `type` | string (enum) | Yes | What the field represents: `point`, `line`, `polygon`, or `spatial_index`. `point`, `line`, and `polygon` are geometries, single-part or multi-part. `spatial_index` is the identifier of a cell in a discrete global grid. |
+| `srid` | integer | No | Coordinate reference system of a geometry, as an EPSG code, for example `4326`. |
+| `crs` | string | No | Coordinate reference system of a geometry, as `<authority>:<identifier>`, for example `OGC:CRS84`. For a system that has no EPSG code. |
+| `index` | object | When `type` is `spatial_index` | The grid that the cells belong to. `system` (required) is a free-form string naming the grid; `resolution` (optional, integer) is the resolution or zoom level of the cells, in the units of that grid. |
+
+**Rules:**
+
+- `point`, `line`, and `polygon` MAY declare `srid` or `crs`, and MUST NOT declare both. They MUST NOT declare `index`. When neither is declared, the model does not state the coordinate reference system.
+- `spatial_index` MUST declare `index` and MUST NOT declare `srid` or `crs`.
+- `srid` and `crs` name a coordinate reference system; they do not carry its definition. A system that has an EPSG code SHOULD be written with `srid`. Consumers SHOULD read `crs: "EPSG:<code>"` as `srid: <code>`.
+- `datatype` and `spatial.type` are declared separately, and a document is not rejected when they disagree. Producers SHOULD pair `point`, `line`, and `polygon` with `Geometry` or `Geography`, and `spatial_index` with `String` or `Integer`. A field with `datatype: Geometry` or `Geography` and no `spatial` object states neither its shape nor its coordinate reference system.
+- `spatial` belongs to fields. A metric MAY have `datatype: Geometry` or `Geography`, and has no place to declare a coordinate reference system.
+- `index.system` is not a closed list, and consumers MUST tolerate values they do not know. For a non-normative catalog of well-known names, see [extensions/spatial_indexes.md](../extensions/spatial_indexes.md).
+- Omit `index.resolution` when the field holds cells of more than one resolution.
+- `spatial` describes the data. It defines no spatial functions: `OSSIE_SQL_2026` has none, and an expression that needs one is written under `nonportable_dialects`.
+
+**Examples:**
+
+```yaml
+# A native geography column of polygons
+- name: boundary
+  expression:
+    sql: boundary
+  datatype: Geography
+  dimension:
+    spatial:
+      type: polygon
+      srid: 4326
+
+# An H3 cell held as text: the data type is String, the role is spatial
+- name: cell
+  expression:
+    sql: h3
+  datatype: String
+  dimension:
+    spatial:
+      type: spatial_index
+      index:
+        system: H3
+        resolution: 8
+```
+
+A complete model is in [`examples/spatial.yaml`](../examples/spatial.yaml).
 
 ---
 
@@ -1056,6 +1135,7 @@ including rationale and migration impact for consumers, see the
 
 - **0.3.0.dev0** (Unreleased): In-development next minor release. Schema is mutable; do not depend on this version in production.
   - Replaces `0.2.0.dev0`: there is no 0.2.0 release. Documents that declare `version: 0.2.0.dev0` must declare `0.3.0.dev0`.
+  - `source` may also be an object with `kind: table` and an `identifier` list of name parts. String sources are unchanged. Consumers reject a `kind` they do not support. See [Source](#source).
   - Breaking: `custom_extensions` is renamed to `nonportable_extensions`. The old name is not accepted. `data` is an object, not a JSON-encoded string. A date, a timestamp, or a non-finite float under `data` is a schema error. See [Non-portable Extensions](#non-portable-extensions).
   - Breaking: the `dialects` key of an expression is renamed to `nonportable_dialects`. The old name is not accepted. Only the key changes; its entries and the rules for `sql` are the same. See [Expression Object](#expression-object).
   - Breaking: an `OSSIE_SQL_2026` entry in `nonportable_dialects` is opaque like any other entry. The top-level `sql` is the only portable form, and the rule that it is authoritative over such an entry is removed. A document whose portable form was such an entry moves its text into `sql`. See [Expression Object](#expression-object).
@@ -1063,6 +1143,7 @@ including rationale and migration impact for consumers, see the
   - Breaking: in `OSSIE_SQL_2026`, `DATEDIFF(part, start_date, end_date)` counts the boundaries of `part` crossed, as `DATEDIFF(month, DATE '2015-12-31', DATE '2016-01-01')` is `1`. Earlier versions did not specify it, and engines differ; an engine that counts whole units elapsed must evaluate an equivalent expression. See [Date Difference](expression_language.md#date-difference).
   - Breaking: in `OSSIE_SQL_2026`, `ROUND(x, d)` breaks ties half away from zero and `/` is true division (`5 / 2` is `2.5`). Earlier versions did not specify either, and engines differ on both; an engine with another default must evaluate an equivalent expression. See [Numeric Semantics](expression_language.md#numeric-semantics).
   - Breaking: in `OSSIE_SQL_2026`, the `DAYOFWEEK` part of `EXTRACT` and `DATE_PART` is the ISO 8601 day number: Monday is `1` and Sunday is `7`. Earlier versions did not specify the numbering, and engines differ; an engine with another numbering must evaluate an equivalent expression. See [Alternative Extraction Syntax](expression_language.md#alternative-extraction-syntax-required).
+  - Breaking: in `OSSIE_SQL_2026`, `GREATEST` and `LEAST` are the functions of SQL:2023 optional feature T054, so they return NULL if any argument is NULL. Earlier versions did not specify NULL arguments, and engines differ; an engine that skips NULL arguments must evaluate an equivalent expression. See [Comparison Functions](expression_language.md#comparison-functions-required).
   - Breaking: metric expressions, `primary_key`, `unique_keys`, and relationship `from_columns`/`to_columns` refer to dataset fields, not columns of the dataset's `source`. Model-scoped metric expressions must use qualified `dataset.field` references; dataset-scoped metric expressions use unqualified field names. Earlier versions did not specify this, and some converters read these names as source columns; those converters must now resolve them as fields. See [Name Resolution](#name-resolution).
   - Dataset-scoped metric expressions may reference columns of the dataset's `source`, written as `source.column`. See [Metric Scoping](#metric-scoping).
   - Model-scoped metric expressions may evaluate a dataset-scoped metric with `AGG(dataset.metric)`. See [Metric Scoping](#metric-scoping).
@@ -1070,6 +1151,7 @@ including rationale and migration impact for consumers, see the
   - Dataset-scoped metric expressions may evaluate a measure of the dataset's `source` with `AGG(source.measure)` when the `source` is a measure relation. A field expression must not refer to a measure column. See [Metric Scoping](#metric-scoping).
   - Relationships may declare `cardinality`: `ManyToOne` (the default), `OneToMany`, or `OneToOne`. Consumers that assume that `from` is the many side must read it. See [Cardinality](#cardinality).
   - Fields and metrics may carry `display_name` and an `extended_metadata` object: `group_labels` and `hidden`, plus `desired_direction` on metrics and `default_aggregation` and `default_time_granularity` on fields. Neither changes query results. See [Extended Metadata](#extended-metadata).
+  - Fields may declare a spatial role in `dimension.spatial`: a `type` (`point`, `line`, `polygon`, or `spatial_index`), a coordinate reference system (`srid` or `crs`), and a spatial index (`index`). `Geometry` and `Geography` are added to the data types. Existing documents need no change. See [Spatial fields](#spatial-fields).
 - **0.1.1** (2025-12-11): Initial release
   - Core semantic model structure
   - Support for datasets, relationships, fields, and metrics
